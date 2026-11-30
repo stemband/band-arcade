@@ -191,8 +191,10 @@ window.Arcade = window.Arcade || {};
     p.$('.app-restore').addEventListener('click', async () => {
       const res = await A.Backup.fullDecode(p.$('#appCode').value);
       if (!res.ok) { msg(res.error, 'bad'); sfx('note-wrong'); return; }
-      if (!A.store.importAll(res.data)) { msg(A.Backup.BAD, 'bad'); return; }
-      if (A.BackupNudge) A.BackupNudge.saved({restored: true});   // a restored code counts as just saved (backup-nudge.js)
+      // THE RESTORE PREVIEW (shared/backup.js): "Is this you?" with the backup's player, before anything changes
+      if (!(await A.Backup.confirmRestore(res, {title: 'Bring this progress?', yes: 'Yes, that’s me'}))) { msg('Nothing changed.'); return; }
+      // applyRestore: replaces everything, keeps the last-restore record, counts as just saved (backup-nudge.js)
+      if (!A.Backup.applyRestore(res.data)) { msg(A.Backup.BAD, 'bad'); return; }
       ls.set(WELCOME, 'done');
       msg('Welcome back! Loading your progress…', 'good'); sfx('ui-toggle');
       setTimeout(() => location.reload(), 700);

@@ -72,6 +72,10 @@
    the instrument, the 3 restore steps; made in the browser, no network; iPad: the share sheet where it can share files)
    and a restored code each call Arcade.BackupNudge.saved(). "Last saved: Oct 3" / "Never saved on this device" on top.
    RESTORE also takes that file: "Open a backup file" finds the code in it and runs the same check as a typed code.
+   THE PANEL'S TOP: THIS DEVICE (picture, player name, instrument · stars, last played), "Last saved", and "Restored from a
+   backup code on Nov 30" after a restore. RESTORE shows THE RESTORE PREVIEW (this device vs the backup) before it asks,
+   and UNDO LAST RESTORE puts back what was here before the last restore (see WHOSE PROGRESS IS THIS? below).
+   Arcade.Backup.summary(data) / applyRestore(data) / undoRestore() / confirmRestore(res) / lastRestore()
    Arcade.Backup.button(el, cls)   adds a BACKUP / RESTORE button to el
    Arcade.Backup.questEncode(save) -> 85 characters in groups of 5 (version 7; {version: 4 | 5 | 6} = an old layout, for tests)
    Arcade.Backup.questDecode(code) -> {ok: true, fields} | {ok: false, error}   (arcade-quest/engine/save.js builds the save)
@@ -316,13 +320,98 @@ window.Arcade = window.Arcade || {};
   const sfx = n => { if (A.Sfx) A.Sfx.event(n); };
   /** the student saved the code somewhere (shared/backup-nudge.js keeps the date) */
   const markSaved = o => { if (A.BackupNudge) A.BackupNudge.saved(o); };
-  function lastSaved() {
-    const at = ((A.store.gameData('backup-nudge') || {}).savedAt) || '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(at)) return 'Never saved on this device';
+  /** 'YYYY-MM-DD' -> 'Nov 30' ('Nov 30, 2025' when it isn't this year); '' for anything else */
+  function dayLabel(at) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(at || '')) return '';
     const [y, m, d] = at.split('-').map(Number), dt = new Date(y, m - 1, d, 12);
     const opts = {month: 'short', day: 'numeric'};
     if (y !== A.store.today().getFullYear()) opts.year = 'numeric';
-    return 'Last saved: ' + dt.toLocaleDateString('en-US', opts);
+    return dt.toLocaleDateString('en-US', opts);
+  }
+  function lastSaved() {
+    const at = ((A.store.gameData('backup-nudge') || {}).savedAt) || '';
+    return dayLabel(at) ? 'Last saved: ' + dayLabel(at) : 'Never saved on this device';
+  }
+
+  /* ---------- WHOSE PROGRESS IS THIS? (the This device card, the restore preview, UNDO LAST RESTORE) ----------
+     A student once found someone else's avatar and stars on her own iPad. Restoring a code replaces everything, so:
+     - summary(data): who a store's data belongs to, read straight from the data (Arcade.store.exportAll() or a decoded
+       backup), never from the live store: {instrument, member, name, avatar, stars (= allStars('*')), lastPlayed, empty
+       (no instrument and no stars: a new device's random avatar alone doesn't count)}.
+     - THE RESTORE PREVIEW: before a restore replaces anything, "On this device now" and "In this backup" side by side
+       (picture, player name, instrument, stars, last played), with a warning when the player names differ.
+     - THE LAST RESTORE RECORD (localStorage 'bandarcade.lastRestore', THIS device only: never in a backup, never sent):
+       {at: 'YYYY-MM-DD', time, beforeSum, afterSum, before?: the whole device as it was (exportAll), undoneAt?}.
+       Written by applyRestore() (every restore: the panel's and the app's BRING YOUR PROGRESS). `before` is kept only
+       when the device had something on it; if storage is too full for it, the record is kept without it (no undo).
+     - UNDO LAST RESTORE (in the panel while `before` exists): puts `before` back (importAll) and keeps the record
+       without `before`, with `undoneAt`. Anything played since the restore is lost (the question says so). */
+  const RESTORE_KEY = 'bandarcade.lastRestore';
+  function summary(d) {
+    d = d && typeof d === 'object' ? d : {};
+    const m = d.player && A.memberById ? A.memberById(d.player) : null;
+    let stars = 0;
+    Object.values(d.games || {}).forEach(byInst => Object.values(byInst || {}).forEach(lv => {
+      if (lv && typeof lv === 'object') Object.values(lv).forEach(p => { stars += (p && +p.stars) || 0; });
+    }));
+    const days = Object.keys(d.activity || {}).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+    const av = d.avatar && typeof d.avatar === 'object' ? d.avatar : null;
+    let name = null;
+    try { if (av && A.Avatar) name = A.Avatar.nameOf(A.Avatar.normalize(av)) || null; } catch (e) { name = null; }
+    // empty = nothing worth keeping: no instrument and no stars (every page load gives a new device a random avatar)
+    return {instrument: m ? m.name : null, member: m ? m.id : null, name, avatar: av, stars, lastPlayed: days[days.length - 1] || null,
+      empty: !m && !stars};
+  }
+  function readRecord() {
+    try { const r = JSON.parse(localStorage.getItem(RESTORE_KEY) || 'null'); return r && typeof r === 'object' && r.at ? r : null; } catch (e) { return null; }
+  }
+  function writeRecord(r) {
+    try { localStorage.setItem(RESTORE_KEY, JSON.stringify(r)); return true; } catch (e) { /* storage full or blocked */ }
+    if (r.before) { const slim = Object.assign({}, r, {noUndo: true}); delete slim.before; try { localStorage.setItem(RESTORE_KEY, JSON.stringify(slim)); } catch (e) { /* nothing */ } }
+    return false;
+  }
+  /** THE ONE WAY a backup replaces this device (the panel's RESTORE, the app's BRING YOUR PROGRESS): keeps the undo
+      record, replaces everything, counts as just saved. The caller asks first and reloads afterwards. */
+  function applyRestore(data) {
+    const beforeData = A.store.exportAll(), beforeSum = summary(beforeData);
+    if (!A.store.importAll(data)) return false;
+    const rec = {at: A.store.dayKey(), time: Date.now(), beforeSum, afterSum: summary(data)};
+    if (!beforeSum.empty) rec.before = beforeData;
+    writeRecord(rec);
+    markSaved({restored: true});                              // this device now matches a backup
+    return true;
+  }
+  /** UNDO LAST RESTORE: the device as it was before the last restore (false = nothing to undo) */
+  function undoRestore() {
+    const r = readRecord();
+    if (!r || !r.before || !A.store.importAll(r.before)) return false;
+    const kept = Object.assign({}, r, {undoneAt: A.store.dayKey()});
+    delete kept.before;
+    writeRecord(kept);
+    return true;
+  }
+  /** a player card: picture, name, instrument · stars, last played */
+  function whoCard(s, label, cls = '') {
+    const pic = s.avatar && A.avatarHTML ? A.avatarHTML({size: 'tile', avatar: s.avatar, member: s.member, skin: false, label: '', bg: true}) : '<span class="bk-nopic" aria-hidden="true">?</span>';
+    const bits = [s.instrument || 'No instrument chosen', `${s.stars} ★`].join(' · ');
+    return `<div class="bk-who ${cls}"><span class="bk-who-pic">${pic}</span><span class="bk-who-txt"><span class="bk-who-lbl">${esc(label)}</span>` +
+      `<b class="bk-who-name">${esc(s.name || 'No player made yet')}</b><span class="bk-who-inst">${esc(bits)}</span>` +
+      `${s.lastPlayed ? `<span class="bk-who-day">Last played ${esc(dayLabel(s.lastPlayed))}</span>` : ''}</span></div>`;
+  }
+  /** "Restored from a backup on Nov 30" / "A restore on Nov 30 was undone on Dec 1" / '' */
+  function restoreLine(r = readRecord()) {
+    if (!r) return '';
+    return r.undoneAt ? `A restore on ${dayLabel(r.at)} was undone on ${dayLabel(r.undoneAt)}.` : `Restored from a backup code on ${dayLabel(r.at)}.`;
+  }
+  /** THE RESTORE PREVIEW: the yes/no question with both players side by side. true = go ahead */
+  function confirmRestore(res, {title = 'Replace this device’s progress?', yes = 'Yes, replace it'} = {}) {
+    const now = summary(A.store.exportAll()), inc = summary(res.data);
+    const made = res.at ? ` (made ${new Date(res.at).toLocaleDateString('en-US', {month: 'short', day: 'numeric'})})` : '';
+    const differ = !now.empty && !!now.name && !!inc.name && now.name !== inc.name;
+    const extra = `<div class="bk-compare${now.empty ? ' bk-compare-one' : ''}">${now.empty ? '' : whoCard(now, 'On this device now', 'bk-who-now')}${whoCard(inc, 'In this backup' + made, 'bk-who-in')}</div>` +
+      (differ ? `<p class="bk-warn" role="note"><b>Different player!</b> This backup belongs to ${esc(inc.name)}, not ${esc(now.name)}.</p>` : '') +
+      `<p class="bk-fine">Only restore a code that is <b>yours</b>.${now.empty ? '' : ' If it was a mistake, Backup / Restore can undo it.'}</p>`;
+    return A.UI.confirm({title, text: now.empty ? 'Is this you?' : 'Everything on this device will be replaced with this backup.', extra, yes, no: 'No', danger: !now.empty, theme: 'bk-confirm-ov'});
   }
   /* SAVE TO FILE: a plain .txt the student keeps (Google Drive, an email). Made here with a Blob: nothing is sent. */
   function fileText(code) {
@@ -373,9 +462,11 @@ window.Arcade = window.Arcade || {};
     const ov = document.createElement('div');
     ov.className = 'overlay bk-overlay';
     const quest = ((A.store.gameData('arcade-quest') || {}).save) || null;
+    const rec = readRecord(), canUndo = !!(rec && rec.before && !rec.undoneAt);
     ov.innerHTML = `<div class="panel bk-panel" role="dialog" aria-modal="true" aria-labelledby="bkT">
       <h2 id="bkT">Backup / Restore</h2>
-      <p class="bk-last">${esc(lastSaved())}</p>
+      <div class="bk-device">${whoCard(summary(A.store.exportAll()), 'This device')}
+        <p class="bk-last">${esc(lastSaved())}</p>${rec ? `<p class="bk-restored">${esc(restoreLine(rec))}</p>` : ''}</div>
       <p class="bk-lead">Your stars, skins, settings and Arcade Quest save live on this device only. A backup code carries them to another device, or keeps them safe.</p>
       <section class="bk-sec"><h3>Back up this device</h3>
         <button type="button" class="btn btn-primary bk-make">Make my backup code</button>
@@ -394,6 +485,11 @@ window.Arcade = window.Arcade || {};
           <input type="file" class="bk-pick" accept=".txt,text/plain" hidden aria-hidden="true" tabindex="-1"></div>
         <p class="bk-msg" role="alert"></p>
       </section>
+      ${canUndo ? `<section class="bk-sec bk-undo"><h3>Undo last restore</h3>
+        <p class="bk-undo-lead">On ${esc(dayLabel(rec.at))} a backup code replaced this device's progress. Before that, this device had:</p>
+        ${whoCard(rec.beforeSum || {}, 'Before the restore')}
+        <div class="bk-row"><button type="button" class="btn btn-danger bk-undo-btn">Undo restore</button></div>
+        <p class="bk-undo-msg" role="alert"></p></section>` : ''}
       <div class="acts"><button type="button" class="btn btn-secondary bk-close">Done</button></div></div>`;
     document.body.appendChild(ov);
     const $ = s => ov.querySelector(s);
@@ -433,16 +529,26 @@ window.Arcade = window.Arcade || {};
       const res = await fullDecode($('.bk-in').value);
       if (!res.ok) { msg(res.error, 'bad'); sfx('note-wrong'); return; }
       msg(res.at ? `A backup from ${new Date(res.at).toLocaleDateString()}.` : '');
-      // the shared yes/no question (shared/ui-kit.js)
-      const yes = await A.UI.confirm({title: 'Replace this device’s progress?', text: 'This will replace this device’s progress with the backup. Continue?',
-        yes: 'Yes, replace it', no: 'No', danger: true});
+      // THE RESTORE PREVIEW: the shared yes/no question (shared/ui-kit.js) with both players side by side
+      const yes = await confirmRestore(res);
       if (!yes) { msg('Nothing changed.'); return; }
-      if (!A.store.importAll(res.data)) { msg(BAD, 'bad'); return; }
-      markSaved({restored: true});                              // this device now matches a backup
+      if (!applyRestore(res.data)) { msg(BAD, 'bad'); return; }
       msg('Restored! Reloading…', 'good');
       setTimeout(() => location.reload(), 700);
     };
     $('.bk-restore').addEventListener('click', restore);
+    // UNDO LAST RESTORE
+    if (canUndo) $('.bk-undo-btn').addEventListener('click', async () => {
+      const b = rec.beforeSum || {}, who = [b.name, b.instrument, `${b.stars || 0} ★`].filter(Boolean).join(' · ');
+      const yes = await A.UI.confirm({title: 'Undo the restore?',
+        text: `This puts back what was on this device before ${esc(dayLabel(rec.at))}: <b>${esc(who)}</b>. Anything played on this device since then will be lost.`,
+        yes: 'Yes, undo it', no: 'No', danger: true});
+      const um = t => { const m = $('.bk-undo-msg'); m.textContent = t; m.className = 'bk-undo-msg bk-msg good'; };
+      if (!yes) { um('Nothing changed.'); return; }
+      if (!undoRestore()) { um('That couldn’t be undone.'); return; }
+      sfx('ui-toggle'); um('Undone! Reloading…');
+      setTimeout(() => location.reload(), 700);
+    });
     // iPad's on-screen keyboard: room under the panel for it, and the focused code box scrolled into the visible part
     const vv = window.visualViewport;
     const keepVisible = () => {
@@ -482,5 +588,6 @@ window.Arcade = window.Arcade || {};
     return b;
   }
 
-  A.Backup = {ALPHA, QUEST_V1, QUEST_V2, QUEST_V3, QUEST_V4, QUEST_V5, QUEST_V6, QUEST_V7, QUEST_CHARS: QUEST_CHARS_7, BAD, clean, crc32, questEncode, questDecode, fullEncode, fullDecode, open, button, codeInFile, fileText};
+  A.Backup = {ALPHA, QUEST_V1, QUEST_V2, QUEST_V3, QUEST_V4, QUEST_V5, QUEST_V6, QUEST_V7, QUEST_CHARS: QUEST_CHARS_7, BAD, clean, crc32, questEncode, questDecode, fullEncode, fullDecode, open, button, codeInFile, fileText,
+    summary, applyRestore, undoRestore, confirmRestore, lastRestore: readRecord, RESTORE_KEY};
 })(window.Arcade);
