@@ -643,6 +643,32 @@ a.chip:hover{border-color:var(--cyan);color:var(--text-hi)}
 .bk-msg.bad{color:var(--red-hi)}.bk-msg.good{color:var(--green)}
 .bk-confirm{margin-top:8px;padding:10px;border-radius:12px;border:2px solid var(--amber)}
 .bk-confirm p{margin:0}
+/* WHOSE PROGRESS IS THIS? (shared/backup.js): THIS DEVICE, THE RESTORE PREVIEW, UNDO LAST RESTORE */
+.bk-who{display:flex;align-items:center;gap:12px;min-width:0;padding:10px 12px;border-radius:14px;background:var(--deep);border:1px solid var(--floor-3);text-align:left}
+.bk-who-pic{flex:0 0 64px;width:64px;height:64px;display:grid;place-items:center}
+.bk-who-pic .pt-box{width:64px}
+.bk-nopic{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;border:2px dashed var(--floor-3);color:var(--text-dim);font:400 26px var(--display)}
+.bk-who-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.bk-who-lbl{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim)}
+.bk-who-name{font-size:17px;line-height:1.2;color:var(--text-hi);overflow-wrap:anywhere}
+.bk-who-inst,.bk-who-day{font-size:14px;color:var(--text-lo)}
+.bk-device{margin:0 0 8px}
+.bk-device .bk-who{border-color:var(--cyan)}
+.bk-device .bk-last{margin-top:8px}
+.bk-restored{margin:0 0 6px;text-align:center;font-size:14px;font-weight:700;color:var(--amber-hi)}
+.bk-confirm-ov .panel{width:min(520px,100%)}
+.bk-compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:4px 0 10px}
+.bk-compare-one{grid-template-columns:1fr}
+.bk-compare .bk-who{flex-direction:column;align-items:center;text-align:center}
+.bk-compare .bk-who-txt{align-items:center}
+.bk-who-now{border-color:var(--floor-3)}
+.bk-who-in{border:2px solid var(--cyan)}
+.panel .bk-warn{margin:0 0 10px;padding:8px 10px;border-radius:12px;border:2px solid var(--amber);color:var(--text-hi)}
+.bk-warn b{color:var(--amber-hi)}
+.panel .bk-fine{font-size:14px;margin:0}
+.bk-undo .bk-undo-lead{font-size:14px;margin:0 0 8px}
+.bk-undo .bk-who{border-color:var(--floor-3);background:var(--floor)}
+@media (max-width:420px){.bk-compare .bk-who{flex-direction:row;text-align:left}.bk-compare .bk-who-txt{align-items:flex-start}}
 
 /* ---------- ENDLESS MODE (shared/endless.js: Note Storm, Note Ninja) ---------- */
 .ed-tile{margin-top:14px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px 22px;align-items:start;padding:16px 18px;border-radius:var(--r);
